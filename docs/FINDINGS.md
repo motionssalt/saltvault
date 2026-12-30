@@ -59,3 +59,13 @@
   - `library-login-mobile.png` (390×844), `library-files-mobile.png` (390×1065), `library-files-desktop.png` (1280×800)
   - `library-spaces-mobile.png` (390×1114), `library-keys-mobile.png` (390×1079), `library-slots-mobile.png` (390×909)
 - **Pending Victor's real login**: Real Telegram phone/code/2FA login on `/connect`, real channel creation, real `t.me/c/...` native download verification, and real 1 GB MTProto upload/download speed benchmark.
+
+## 2026-12-30T23:44:12Z — Fix Round 2 Initialized & Live D1 Pre-Check
+- Confirmed access to `motionssalt/saltvault` (private, push/admin) and `vjumbo264/forgebuild` (public, read-only).
+- Live Cloudflare D1 read-only pre-check (`saltvault-db`):
+  - `slot-1`: `status=connected`, `tg_user_id=8161038296`, `tg_phone_masked=+234***9431`, `has_session=1`, `is_premium=0`, no active lease.
+  - `slot-2`, `slot-3`: `status=empty`, `has_session=0`.
+  - `spaces=0`, `files=0`, `file_parts=0`, `api_keys=0`.
+  - Tables present: `admin_sessions`, `api_keys`, `channel_daily_counts`, `file_parts`, `files`, `jobs`, `rate_limits`, `slots`, `spaces`.
+- Sandbox lacks local Java/Gradle/Android SDK and Wrangler, so Android builds/tests/screenshots and Worker deployments will run via GitHub Actions; Worker TypeScript/SQLite tests and Python tests run locally in sandbox (Node 22, Python 3).
+- Round 2 rule: never modify/regenerate `SESSION_ENC_KEY`, never touch `slot-1` row, never run concurrent sessions against `slot-1`.
