@@ -1,0 +1,48 @@
+{
+  "project": "SaltVault",
+  "repo": "motionssalt/saltvault",
+  "goal": "Private Telegram MTProto file storage system (no bots) with Cloudflare Worker + D1 control plane, encrypted session slot leasing, GitHub Actions login job, Python CLI/client, mobile-first Connect & Library pages, and agent guide.",
+  "status": "in_progress",
+  "current_phase": "Q1",
+  "queue": [
+    {"id": "Q1", "title": "Scaffold and deploy", "status": "in_progress", "notes": "Repo created (private). D1 database saltvault-db created. Setting up schema, Worker, secrets, and deploy workflow."},
+    {"id": "Q2", "title": "Connect page and Telegram login", "status": "pending", "notes": ""},
+    {"id": "Q3", "title": "Slots and spaces", "status": "pending", "notes": ""},
+    {"id": "Q4", "title": "File index and transfer", "status": "pending", "notes": ""},
+    {"id": "Q5", "title": "Client and CLI", "status": "pending", "notes": ""},
+    {"id": "Q6", "title": "Library page", "status": "pending", "notes": ""},
+    {"id": "Q7", "title": "Agent guide", "status": "pending", "notes": ""}
+  ],
+  "completed": [],
+  "next_steps": [
+    "Write D1 schema, Worker health endpoint, wrangler.toml, and deploy workflow",
+    "Configure Cloudflare Worker secrets and GitHub Actions secrets",
+    "Deploy Worker and verify live /api/health endpoint"
+  ],
+  "decisions": [
+    "Use Cloudflare Workers + D1 with native Web Crypto (AES-256-GCM, PBKDF2, SHA-256, HMAC) and zero heavy runtime dependencies for fast cold starts and reliable GitHub Actions deploys.",
+    "Use 3 initial session slots (slot-1, slot-2, slot-3) with atomic D1 conditional UPDATE leasing, heartbeat TTL (default 120s), and safety cooldown delay (default 60s) after expiry to prevent AUTH_KEY_DUPLICATED.",
+    "Use Telethon for MTProto user-account transfers in Python client with single-session parallel chunk upload/download and streaming disk I/O.",
+    "Host-frontend placeholder lives in host-frontend/index.html; real SaltVault mobile-first UI is served by the Cloudflare Worker at /connect and /library.",
+    "Credentials provided in Step 0 are redacted in docs/BUILD_PROMPT.md and stored exclusively in Cloudflare Worker and GitHub Actions secrets."
+  ],
+  "known_issues": [
+    "Real Telegram login, 1 GB real round-trip upload/download speed benchmark, and real t.me/c link verification require Victor to complete phone/code/2FA login on /connect after deployment."
+  ],
+  "deployment": {
+    "urls": ["https://saltvault.motionssalt.workers.dev"],
+    "d1_database": {"name": "saltvault-db", "id": "31ffcdfb-ddaa-463d-9330-373914eafaa1"},
+    "secrets_expected": [
+      "ADMIN_PASSWORD",
+      "SESSION_ENC_KEY",
+      "JOB_AUTH_SECRET",
+      "GH_DISPATCH_TOKEN",
+      "TELEGRAM_API_ID",
+      "TELEGRAM_API_HASH",
+      "CLOUDFLARE_API_TOKEN",
+      "CLOUDFLARE_ACCOUNT_ID"
+    ]
+  },
+  "last_updated": "2026-12-30T22:37:00Z",
+  "last_session_note": "Created private repo motionssalt/saltvault and D1 database saltvault-db. Verified GitHub PAT can create repos and manage Actions secrets. Verified official Telegram MTProto limits."
+}
