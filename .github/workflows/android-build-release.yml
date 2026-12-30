@@ -30,12 +30,19 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
-
       - name: Accept SDK licenses & install API 35 platform
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(command -v sdkmanager || ls -d "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER" && test -x "$SDKMANAGER"
+          echo "Using sdkmanager: $SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          set -o pipefail
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -52,6 +59,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
         run: |
+          set -euo pipefail
           mkdir -p keystore
           if [ -n "$KEYSTORE_BASE64" ]; then
             printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore/release.jks
@@ -74,18 +82,24 @@ jobs:
             echo "KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
             echo "KEYSTORE_PATH=$PWD/keystore/release.jks" >> "$GITHUB_ENV"
             echo "::add-mask::$PASS"
-            # Best-effort persist to GitHub Actions secrets using GH_DISPATCH_TOKEN
             B64=$(base64 -w0 keystore/release.jks)
             echo "::add-mask::$B64"
             if [ -n "$GH_DISPATCH_TOKEN" ]; then
-              python3 - <<PYEOF || echo "WARN: Could not auto-persist keystore secrets; save manually."
-          import os, subprocess, sys
+              KEYSTORE_B64_OUT="$B64" KEYSTORE_PASS_OUT="$PASS" python3 - <<'PYEOF' || echo "WARN: Could not auto-persist keystore secrets; save manually."
+          import os, subprocess, sys, json, urllib.request, base64
           subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "pynacl"])
-          import json, urllib.request, base64
           from nacl import encoding, public
           tok = os.environ["GH_DISPATCH_TOKEN"]
           repo = "motionssalt/saltvault"
-          req = urllib.request.Request(f"https://api.github.com/repos/{repo}/actions/secrets/public-key", headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"})
+          headers = {
+              "Authorization": f"Bearer {tok}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/actions/secrets/public-key",
+              headers=headers,
+          )
           pk = json.loads(urllib.request.urlopen(req).read())
           def put(name, val):
               box = public.SealedBox(public.PublicKey(pk["key"].encode(), encoding.Base64Encoder()))
@@ -93,15 +107,15 @@ jobs:
               r = urllib.request.Request(
                   f"https://api.github.com/repos/{repo}/actions/secrets/{name}",
                   data=json.dumps({"encrypted_value": enc, "key_id": pk["key_id"]}).encode(),
-                  headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "Content-Type": "application/json"},
+                  headers={**headers, "Content-Type": "application/json"},
                   method="PUT",
               )
               urllib.request.urlopen(r)
               print(f"Persisted secret {name}")
-          put("KEYSTORE_BASE64", """$B64""")
-          put("KEYSTORE_PASSWORD", """$PASS""")
+          put("KEYSTORE_BASE64", os.environ["KEYSTORE_B64_OUT"])
+          put("KEYSTORE_PASSWORD", os.environ["KEYSTORE_PASS_OUT"])
           put("KEY_ALIAS", "saltvault")
-          put("KEY_PASSWORD", """$PASS""")
+          put("KEY_PASSWORD", os.environ["KEYSTORE_PASS_OUT"])
           PYEOF
             fi
           fi
