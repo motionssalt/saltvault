@@ -142,7 +142,7 @@ try {
   await mPage.click('#auth-form button[type="submit"]');
   await mPage.waitForSelector('#app-main:not(.hidden)');
   await mPage.waitForSelector('#files-list .card');
-  const tgLinks = await mPage.$eval('#files-list a[href^="https://t.me/c/"]', (els) => els.map((e) => e.getAttribute('href')));
+  const tgLinks = await mPage.$$eval('#files-list a[href^="https://t.me/c/"]', (els) => els.map((e) => e.getAttribute('href')));
   assert.deepEqual(tgLinks, ['https://t.me/c/2145678902/17', 'https://t.me/c/2145678901/42']);
   await mPage.screenshot({ path: path.join(SHOT_DIR, 'library-files-mobile.png'), fullPage: true });
 
