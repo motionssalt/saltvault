@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "saltvault"
+version = "0.1.0"
+description = "MOTIONSALT Telegram MTProto private storage client and CLI (Termux, Colab, GitHub Actions)"
+requires-python = ">=3.9"
+dependencies = [
+  "telethon>=1.36.0",
+]
+
+[project.scripts]
+saltvault = "saltvault.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

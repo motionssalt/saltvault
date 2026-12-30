@@ -2,35 +2,43 @@
   "project": "SaltVault",
   "repo": "motionssalt/saltvault",
   "goal": "Private Telegram MTProto file storage system (no bots) with Cloudflare Worker + D1 control plane, encrypted session slot leasing, GitHub Actions login job, Python CLI/client, mobile-first Connect & Library pages, and agent guide.",
-  "status": "in_progress",
-  "current_phase": "Q1",
+  "status": "deploying_verification",
+  "current_phase": "Q6-Q7",
   "queue": [
-    {"id": "Q1", "title": "Scaffold and deploy", "status": "in_progress", "notes": "Repo created (private). D1 database saltvault-db created. Setting up schema, Worker, secrets, and deploy workflow."},
-    {"id": "Q2", "title": "Connect page and Telegram login", "status": "pending", "notes": ""},
-    {"id": "Q3", "title": "Slots and spaces", "status": "pending", "notes": ""},
-    {"id": "Q4", "title": "File index and transfer", "status": "pending", "notes": ""},
-    {"id": "Q5", "title": "Client and CLI", "status": "pending", "notes": ""},
-    {"id": "Q6", "title": "Library page", "status": "pending", "notes": ""},
-    {"id": "Q7", "title": "Agent guide", "status": "pending", "notes": ""}
+    {"id": "Q1", "title": "Scaffold and deploy", "status": "done", "notes": "Private repo created, D1 saltvault-db created, Worker deployed via GitHub Actions run 52854735398, live /api/health returns ok with 3 seeded slots."},
+    {"id": "Q2", "title": "Connect page and Telegram login", "status": "done", "notes": "Mobile-first /connect page, admin auth, encrypted phone/code/2FA/session storage (AES-256-GCM), HMAC per-job token callbacks, GHA workflow telegram-login.yml (only job_id input), mocked login tests passing (2FA, wrong code, expired, flood wait, no secret logs). Real login pending Victor."},
+    {"id": "Q3", "title": "Slots and spaces", "status": "done", "notes": "Atomic D1 single-holder slot leasing, heartbeat, release cooldown, expired-lease safety cooldown (60s), FLOOD_WAIT tracking, race-safe ensure-space (no duplicate channels & no double-counted cap), attach existing channel/group, daily cap (default 5). Covered by node:sqlite race tests."},
+    {"id": "Q4", "title": "File index and transfer", "status": "done", "notes": "init/parts/complete/resume-state/list/search/get/delete/pending-deletes/confirm-delete. Hidden while uploading. Per-tool SHA-256 hashed revocable API keys with space allowlist & quota enforcement (client/index enforced). Covered by Worker + Python tests."},
+    {"id": "Q5", "title": "Client and CLI", "status": "done_mocked", "notes": "Installable pure-Python + Telethon package (Termux/Colab/GHA friendly) with ensure-space, attach-space, put, get, ls, search, rm, process-deletes, status. Mocked 1 GiB single-message round-trip passed (upload 740.6 MB/s, download 283.4 MB/s, identical SHA-256). Real Telegram 1 GB benchmark pending Victor's login."},
+    {"id": "Q6", "title": "Library page", "status": "in_progress", "notes": "Mobile-first admin-protected /library page (Files with t.me/c links, Spaces, API Keys, Slots). Never streams file bytes through Worker. Playwright browser test + screenshots triggered in CI."},
+    {"id": "Q7", "title": "Agent guide", "status": "done", "notes": "docs/USING_SALTVAULT.md complete with copy-paste agent instructions, base URL, CLI & Python examples, limits, errors, and verification checklist."}
   ],
-  "completed": [],
+  "completed": ["Q1", "Q2", "Q3", "Q4", "Q5 (mocked)", "Q7"],
   "next_steps": [
-    "Write D1 schema, Worker health endpoint, wrangler.toml, and deploy workflow",
-    "Configure Cloudflare Worker secrets and GitHub Actions secrets",
-    "Deploy Worker and verify live /api/health endpoint"
+    "Verify Deploy SaltVault Worker run succeeds for full Q2-Q6 Worker + UI",
+    "Verify SaltVault CI & Browser Tests run passes and commits reports/screenshots/*.png",
+    "Verify live /connect, /library, and /api/health endpoints",
+    "Hand off live URL and phone login steps to Victor (real Telegram login + 1 GB benchmark pending)"
   ],
   "decisions": [
-    "Use Cloudflare Workers + D1 with native Web Crypto (AES-256-GCM, PBKDF2, SHA-256, HMAC) and zero heavy runtime dependencies for fast cold starts and reliable GitHub Actions deploys.",
-    "Use 3 initial session slots (slot-1, slot-2, slot-3) with atomic D1 conditional UPDATE leasing, heartbeat TTL (default 120s), and safety cooldown delay (default 60s) after expiry to prevent AUTH_KEY_DUPLICATED.",
-    "Use Telethon for MTProto user-account transfers in Python client with single-session parallel chunk upload/download and streaming disk I/O.",
-    "Host-frontend placeholder lives in host-frontend/index.html; real SaltVault mobile-first UI is served by the Cloudflare Worker at /connect and /library.",
-    "Credentials provided in Step 0 are redacted in docs/BUILD_PROMPT.md and stored exclusively in Cloudflare Worker and GitHub Actions secrets."
+    "Use Cloudflare Workers + D1 with native Web Crypto (AES-256-GCM, SHA-256, HMAC-SHA256) and zero heavy runtime dependencies.",
+    "Use 3 initial session slots (slot-1, slot-2, slot-3) with ability to add more from /connect.",
+    "Keep client runtime dependency strictly to telethon + Python stdlib so it installs cleanly in Android Termux.",
+    "Enforce same-origin CSRF checks on cookie-authenticated mutations and HttpOnly/Secure/SameSite=Strict cookies for admin sessions.",
+    "Deliver raw API keys once on creation; store only SHA-256 hashes in D1.",
+    "Do not stream file bytes through the Cloudflare Worker; /library generates validated https://t.me/c/<channel>/<msg> links for native Telegram download."
   ],
   "known_issues": [
-    "Real Telegram login, 1 GB real round-trip upload/download speed benchmark, and real t.me/c link verification require Victor to complete phone/code/2FA login on /connect after deployment."
+    "Real Telegram login (phone + code + optional 2FA), real 1 GB round-trip speed benchmark, and real t.me/c link check await Victor's action on /connect.",
+    "GH_DISPATCH_TOKEN currently uses the broad fine-grained PAT; report documents how to narrow it to Actions:write on motionssalt/saltvault."
   ],
   "deployment": {
-    "urls": ["https://saltvault.motionssalt.workers.dev"],
+    "urls": [
+      "https://saltvault.motionssalt.workers.dev",
+      "https://saltvault.motionssalt.workers.dev/connect",
+      "https://saltvault.motionssalt.workers.dev/library",
+      "https://saltvault.motionssalt.workers.dev/api/health"
+    ],
     "d1_database": {"name": "saltvault-db", "id": "31ffcdfb-ddaa-463d-9330-373914eafaa1"},
     "secrets_expected": [
       "ADMIN_PASSWORD",
@@ -43,6 +51,6 @@
       "CLOUDFLARE_ACCOUNT_ID"
     ]
   },
-  "last_updated": "2026-12-30T22:37:00Z",
-  "last_session_note": "Created private repo motionssalt/saltvault and D1 database saltvault-db. Verified GitHub PAT can create repos and manage Actions secrets. Verified official Telegram MTProto limits."
+  "last_updated": "2026-12-30T22:43:30Z",
+  "last_session_note": "Completed Q1 live deploy (run 52854735398). Implemented Q2-Q7, passed all local Worker SQLite tests (4/4) and Python client/login/1GiB mocked round-trip tests (4/4). Pushing to deploy full Worker + UI and run Playwright CI screenshots."
 }

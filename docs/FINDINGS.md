@@ -25,3 +25,22 @@
   - **User account ToS**: Automated spam, scraping, or messaging violates Telegram ToS. SaltVault uses the second account **exclusively** for managing its own private storage channels and files, never messaging users or joining public groups.
 - **Note on Telegram links**:
   - Private channel message links follow `https://t.me/c/<internal_channel_id>/<message_id>`, where `<internal_channel_id>` is the bare positive integer channel ID without the `-100` Bot API prefix.
+
+## 2026-12-30T22:41:12Z — Q1 Live Deployment Verified
+- GitHub Actions run `52854735398` (`Deploy SaltVault Worker`, commit `86b9eb1`) succeeded on first attempt.
+- Live health check `https://saltvault.motionssalt.workers.dev/api/health` returned HTTP 200: `{"ok":true,"service":"saltvault-control-plane","version":"0.1.0","db":"ok","slots_configured":3}`.
+- All 8 secrets uploaded via GitHub Actions Secrets API (HTTP 201 each), never printed or committed.
+
+## 2026-12-30T22:41:48Z — Worker SQLite Integration & Race Tests Passed (4/4)
+- Caught and fixed two subtle concurrency issues via `node:sqlite` tests:
+  1. `ensure-space` retried by the **same** `lease_id` while `status='creating'` could increment `channel_daily_counts` twice. Fixed using `INSERT OR IGNORE` `.meta.changes` tracking and idempotent early return for the owning lease.
+  2. `POST /api/v1/slots/lease` error reporting with `preferred_slot_id` could report another slot's wait reason instead of the preferred slot's `FLOOD_WAIT`. Fixed to inspect the preferred slot when specified.
+- All 4 test suites (Q1 health, Q2 encrypted login + 2FA + logout + pages, Q3 lease/space races + safety cooldown + daily cap + flood wait, Q4 hidden incomplete uploads + resume + search + quota + revoke + delete) passed in `381ms`.
+
+## 2026-12-30T22:43:14Z — Python Client, Login Job & Mocked 1 GiB Round-Trip Passed (4/4)
+- Login script tests (`scripts/tg_login_job.py` with mocked Telegram client): verified wrong-code retry, 2FA flow, expired code, `FLOOD_WAIT` reporting, and zero leakage of phone/code/2FA/session in stdout.
+- Client transfer tests: verified multi-part upload resume (skips already-recorded `file_parts`), download byte-offset resume (`.svpart`), SHA-256 checksum failure detection + corrupt output deletion, immediate disconnect on lease loss, and pending-delete draining.
+- **Mocked 1 GiB (1,073,741,824 bytes) round-trip**: stored as **1 single message** (`part_count=1`), upload `1.38s` (`740.6 MB/s`), download `3.61s` (`283.4 MB/s`), SHA-256 `f17a8efe91d22055...` IDENTICAL. (Real Telegram benchmark remains PENDING Victor's login.)
+
+## 2026-12-30T22:44:00Z — Pushing Q2–Q7 for Deploy & Playwright Browser Tests
+- About to push full Worker (Q2–Q4 + Q6 UI), Python client (Q5), login/delete workflows, browser test script, and `docs/USING_SALTVAULT.md` (Q7) to `main`.
