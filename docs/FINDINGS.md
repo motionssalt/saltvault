@@ -44,3 +44,18 @@
 
 ## 2026-12-30T22:44:00Z — Pushing Q2–Q7 for Deploy & Playwright Browser Tests
 - About to push full Worker (Q2–Q4 + Q6 UI), Python client (Q5), login/delete workflows, browser test script, and `docs/USING_SALTVAULT.md` (Q7) to `main`.
+
+## 2026-12-30T22:48:54Z — Q2–Q7 Deploy, CI & Browser Screenshots Passed
+- `Deploy SaltVault Worker` (`ba35e1d`): **SUCCESS**.
+- Live smoke checks against `https://saltvault.motionssalt.workers.dev`:
+  - `GET /api/health` -> HTTP 200 (`version: "0.2.0"`, `db: "ok"`, `slots_configured: 3`)
+  - `GET /connect` -> HTTP 200
+  - `GET /library` -> HTTP 200
+  - `GET /api/admin/slots` (unauthenticated) -> HTTP 401
+  - `GET /api/v1/files` (unauthenticated) -> HTTP 401
+- `SaltVault CI & Browser Tests` (`899335f`): **SUCCESS** — Worker typecheck, Worker SQLite tests, Python client/login/1GiB mocked round-trip tests, and Playwright Chromium tests all passed with zero page errors.
+- Screenshots committed automatically by CI to `reports/screenshots/` (commit `7170084`):
+  - `connect-mobile.png` (390×989), `connect-desktop.png` (1280×800)
+  - `library-login-mobile.png` (390×844), `library-files-mobile.png` (390×1065), `library-files-desktop.png` (1280×800)
+  - `library-spaces-mobile.png` (390×1114), `library-keys-mobile.png` (390×1079), `library-slots-mobile.png` (390×909)
+- **Pending Victor's real login**: Real Telegram phone/code/2FA login on `/connect`, real channel creation, real `t.me/c/...` native download verification, and real 1 GB MTProto upload/download speed benchmark.
