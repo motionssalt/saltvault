@@ -1,0 +1,64 @@
+name: Android Emulator UI Tests & Screenshots
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: android-screenshots
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 35
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build debug & androidTest APKs
+        working-directory: android
+        run: gradle assembleDebug assembleDebugAndroidTest --no-daemon
+
+      - name: Run Compose UI screenshot tests on Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -e class com.motionssalt.saltvault.SaltVaultUiScreenshotTest com.motionssalt.saltvault.test/androidx.test.runner.AndroidJUnitRunner
+            mkdir -p reports/android_screenshots
+            adb pull /sdcard/Android/data/com.motionssalt.saltvault/files/screenshots/. reports/android_screenshots/
+            ls -lh reports/android_screenshots/
+
+      - name: Commit screenshots to repo
+        run: |
+          if [ -n "$(git status --porcelain reports/android_screenshots)" ]; then
+            git config user.name "MOTIONSALT CI"
+            git config user.email "ci@motionssalt.local"
+            git add reports/android_screenshots
+            git commit -m "CI: add SaltVault Android dark & light UI screenshots [skip ci]"
+            git push origin HEAD:main
+          fi

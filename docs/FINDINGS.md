@@ -76,3 +76,9 @@
 - **Worker SQLite test suite**: 3/3 passed (215ms): migration drops `file_parts`/`files` without touching `slot-1`; Bearer admin login + admin-only `GET /api/admin/telegram-config` + `410` on legacy `/api/v1/files`; strict per-tool isolation across two API keys.
 - **Live D1 migration**: Backed up legacy tables via `scripts/migrate_d1_files_to_telegram.py` (`spaces=0, files=0, file_parts=0`), executed `DROP TABLE IF EXISTS file_parts; DROP TABLE IF EXISTS files;`, DB shrank 143 KB -> 98 KB. Confirmed `slot-1` untouched (`status=connected`, `tg_user_id=8161038296`, `has_session=1`).
 - **Safety tweak**: Updated `.github/workflows/deploy-worker.yml` so `SESSION_ENC_KEY` is never overwritten during normal deploys.
+
+## 2026-12-30T23:53:54Z — R3 Android App Scaffolded, TDLib & Icon Verified
+- Inspected `vjumbo264/forgebuild` (`apps/everbrowse` + `engine/`, read-only) and reused EverBrowse's `AtomicFiles`, `FileNames`, `FileTypes`, `TransferModels`, `TransferService` (`specialUse` FGS + `PARTIAL_WAKE_LOCK` + `WifiLock` + `START_STICKY`), `TransferActionReceiver`, `TransferCoordinator`, and `TransfersScreen`, replacing HTTP transport with direct TDLib MTProto streaming + SAF file saving + SHA-256 verification.
+- Verified real TDLib artifact on JitPack: `com.github.tdlibx:td:1.8.56` (37.4 MB AAR; ships `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`; Boost Software License 1.0 / Apache-2.0 wrapper; `org.drinkless.tdlib.Client` + `TdApi`).
+- Rendered 4 adaptive icon candidates (`reports/icon_candidates/comparison.png`) and selected **Candidate D — Solid Teal Crystal Vault** (high legibility across squircle, circle, monochrome, 48px, and 28px).
+- Pushing `android/` to trigger `android-build-release.yml` (JVM unit tests + signed universal & per-ABI release APKs).

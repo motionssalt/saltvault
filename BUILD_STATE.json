@@ -94,7 +94,7 @@
       "CLOUDFLARE_ACCOUNT_ID"
     ]
   },
-  "last_updated": "2026-12-30T23:48:20Z",
+  "last_updated": "2026-12-30T23:53:54Z",
   "last_session_note": "All queued items Q1-Q7 implemented, deployed live (v0.2.0), and verified via Worker SQLite tests, Python mocked tests (including 1 GiB round-trip), and Playwright browser tests with 8 screenshots committed in reports/screenshots/. Real Telegram login and 1 GB real-account benchmark remain pending Victor.",
   "fix_round_2": {
     "status": "in_progress",
@@ -114,8 +114,8 @@
       {
         "id": "R3",
         "title": "Android app (SaltVault)",
-        "status": "pending",
-        "notes": "Native Kotlin/Compose app with TDLib + Keystore session, reusing EverBrowse transfer engine & forgebuild engine design system, adaptive icon, CI tests + screenshots, universal & per-ABI release APKs."
+        "status": "in_progress",
+        "notes": "Android app scaffolded under android/ (TDLib 1.8.56, Keystore AES-256-GCM, EverBrowse-reused transfer engine/service/notifications/screens, docs/DESIGN.md, winning Candidate D adaptive icon, JVM unit tests & emulator screenshot tests, CI release workflow). Pushing to trigger first CI build & APK release."
       },
       {
         "id": "R4",
@@ -141,7 +141,7 @@
     "known_issues": [
       "Real-Telegram tests cannot run on slot-1 concurrently or without risking AUTH_KEY_DUPLICATED; all automated tests use mocks. Real phone login & real 1 GB transfer test remain pending Victor."
     ],
-    "last_updated": "2026-12-30T23:48:20Z",
-    "last_session_note": "R1 and R2 complete & verified (3/3 Worker tests, 8/8 Python tests incl. 1 GiB mock). Live D1 file tables dropped after backup; slot-1 still connected (has_session=1). Starting R3 (Android app)."
+    "last_updated": "2026-12-30T23:53:54Z",
+    "last_session_note": "Pushing SaltVault Android app (R3) + design system + adaptive icon candidates + CI release & emulator screenshot workflows."
   }
 }
