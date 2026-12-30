@@ -1,9 +1,10 @@
 import type { ApiKeyRow, Env } from './types';
 import { parseBearer, parseCookie } from './http';
-import { nowSec, sha256Hex, timingSafeEqualStr } from './crypto';
+import { nowSec, sha256Hex, slugifySpace, timingSafeEqualStr } from './crypto';
 
 export const ADMIN_COOKIE_NAME = 'sv_admin_session';
-export const ADMIN_SESSION_TTL_SEC = 60 * 60 * 24; // 24 hours
+export const ADMIN_SESSION_TTL_SEC = 60 * 60 * 24 * 7; // 7 days for mobile app ergonomics
+const LAST_USED_THROTTLE_SEC = 300; // Minimize D1 writes
 
 export function extractAdminToken(req: Request): string | null {
   return parseCookie(req, ADMIN_COOKIE_NAME) || parseBearer(req);
@@ -89,22 +90,48 @@ export async function authenticateApiKey(req: Request, env: Env): Promise<ApiKey
     .first<ApiKeyRow>();
   if (!row || row.revoked_at !== null) return null;
 
-  await env.DB.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?')
-    .bind(nowSec(), row.id)
-    .run();
+  const now = nowSec();
+  if (!row.last_used_at || now - row.last_used_at >= LAST_USED_THROTTLE_SEC) {
+    await env.DB.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?')
+      .bind(now, row.id)
+      .run();
+    row.last_used_at = now;
+  }
   return row;
 }
 
-export function isSpaceAllowedForKey(key: ApiKeyRow | null, spaceId: string, spaceSlug: string): boolean {
-  if (!key || !key.allowed_spaces_json) return true;
-  try {
-    const allowed = JSON.parse(key.allowed_spaces_json) as string[];
-    if (!Array.isArray(allowed) || allowed.length === 0) return true;
-    const norm = allowed.map((s) => String(s).trim().toLowerCase());
-    return norm.includes(spaceId.toLowerCase()) || norm.includes(spaceSlug.toLowerCase());
-  } catch {
-    return false;
+export function getKeyAllowedSpaces(key: ApiKeyRow | null): string[] {
+  if (!key) return [];
+  if (key.allowed_spaces_json) {
+    try {
+      const parsed = JSON.parse(key.allowed_spaces_json) as string[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
+      }
+    } catch {
+      return [];
+    }
   }
+  // Legacy keys with NULL allowed_spaces are scoped to their slugified label (one channel per tool)
+  const fallback = slugifySpace(key.label || key.id);
+  return fallback ? [fallback] : [];
+}
+
+export function isSpaceAllowedForKey(
+  key: ApiKeyRow | null,
+  spaceId: string,
+  spaceSlug: string,
+  createdByKeyId?: string | null
+): boolean {
+  if (!key) return false;
+  const allowed = getKeyAllowedSpaces(key);
+  if (allowed.length === 0) {
+    return Boolean(createdByKeyId && createdByKeyId === key.id);
+  }
+  return (
+    allowed.includes(spaceId.toLowerCase()) ||
+    allowed.includes(spaceSlug.toLowerCase())
+  );
 }
 
 export async function authenticateJobToken(

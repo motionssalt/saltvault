@@ -41,13 +41,12 @@ class SaltVaultAPI:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
-            "User-Agent": "saltvault-python/0.1.0",
+            "User-Agent": "saltvault-python/0.2.0",
         }
         data = None
         if payload is not None:
             headers["Content-Type"] = "application/json"
             data = json.dumps(payload).encode("utf-8")
-
         req = urllib.request.Request(url, data=data, headers=headers, method=method.upper())
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
@@ -71,6 +70,11 @@ class SaltVaultAPI:
             raise LeaseLostError(code, msg, status, err)
         raise SaltVaultError(code, msg, status, err)
 
+    # --- Key identity & tool channel metadata ---
+    def whoami(self) -> dict[str, Any]:
+        st, body = self._request("GET", "/api/v1/whoami")
+        return self._unwrap(st, body)
+
     # --- Slots ---
     def slot_status(self) -> list[dict[str, Any]]:
         st, body = self._request("GET", "/api/v1/slots/status")
@@ -78,7 +82,7 @@ class SaltVaultAPI:
 
     def lease_slot(
         self,
-        ttl_sec: int = 120,
+        ttl_sec: int = 300,
         preferred_slot_id: Optional[str] = None,
         holder_label: Optional[str] = None,
         skip_session: bool = False,
@@ -90,39 +94,33 @@ class SaltVaultAPI:
             payload["holder_label"] = holder_label
         return self._request("POST", "/api/v1/slots/lease", payload)
 
-    def heartbeat(self, lease_token: str, ttl_sec: int = 120) -> dict[str, Any]:
+    def heartbeat(self, lease_token: str, ttl_sec: int = 300) -> dict[str, Any]:
         st, body = self._request("POST", "/api/v1/slots/heartbeat", {"lease_token": lease_token, "ttl_sec": ttl_sec})
         return self._unwrap(st, body)
 
-    def report_flood_wait(self, lease_token: str, wait_sec: int, reason: str = "FLOOD_WAIT") -> None:
-        self._request("POST", "/api/v1/slots/flood-wait", {"lease_token": lease_token, "wait_sec": wait_sec, "reason": reason})
+    def report_flood_wait(self, lease_token: str, seconds: int, reason: str = "") -> None:
+        self._request(
+            "POST",
+            "/api/v1/slots/flood-wait",
+            {"lease_token": lease_token, "seconds": int(seconds), "reason": reason[:160]},
+        )
 
-    def release_slot(
-        self,
-        lease_token: str,
-        flood_wait_sec: Optional[int] = None,
-        max_upload_bytes: Optional[int] = None,
-        is_premium: Optional[bool] = None,
-        error: Optional[str] = None,
-    ) -> None:
+    def release_slot(self, lease_token: str, cooldown_sec: Optional[int] = None) -> None:
         payload: dict[str, Any] = {"lease_token": lease_token}
-        if flood_wait_sec:
-            payload["flood_wait_sec"] = int(flood_wait_sec)
-        if max_upload_bytes:
-            payload["max_upload_bytes"] = int(max_upload_bytes)
-        if is_premium is not None:
-            payload["is_premium"] = bool(is_premium)
-        if error:
-            payload["error"] = error
+        if cooldown_sec is not None:
+            payload["cooldown_sec"] = int(cooldown_sec)
         self._request("POST", "/api/v1/slots/release", payload)
 
-    # --- Spaces ---
+    # --- Spaces (per-tool private channels) ---
     def list_spaces(self) -> dict[str, Any]:
         st, body = self._request("GET", "/api/v1/spaces")
         return self._unwrap(st, body)
 
-    def ensure_space(self, name: str, lease_token: str) -> dict[str, Any]:
-        st, body = self._request("POST", "/api/v1/spaces/ensure", {"name": name, "lease_token": lease_token})
+    def ensure_space(self, name: Optional[str], lease_token: str) -> dict[str, Any]:
+        payload: dict[str, Any] = {"lease_token": lease_token}
+        if name:
+            payload["name"] = name
+        st, body = self._request("POST", "/api/v1/spaces/ensure", payload)
         return self._unwrap(st, body, allow_statuses=(202,))
 
     def register_space(
@@ -174,58 +172,4 @@ class SaltVaultAPI:
                 "tg_kind": tg_kind,
             },
         )
-        return self._unwrap(st, body)
-
-    # --- Files ---
-    def init_file(self, payload: dict[str, Any]) -> dict[str, Any]:
-        st, body = self._request("POST", "/api/v1/files/init", payload)
-        return self._unwrap(st, body)
-
-    def record_part(self, file_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        st, body = self._request("POST", f"/api/v1/files/{file_id}/parts", payload)
-        return self._unwrap(st, body)
-
-    def save_resume_state(self, file_id: str, lease_token: str, state: dict[str, Any], error: Optional[str] = None) -> None:
-        self._request(
-            "POST",
-            f"/api/v1/files/{file_id}/resume-state",
-            {"lease_token": lease_token, "state": state, "error": error},
-        )
-
-    def complete_file(self, file_id: str, lease_token: str) -> dict[str, Any]:
-        st, body = self._request("POST", f"/api/v1/files/{file_id}/complete", {"lease_token": lease_token})
-        return self._unwrap(st, body)
-
-    def list_files(self, space: Optional[str] = None, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
-        st, body = self._request("GET", "/api/v1/files", params={"space": space, "limit": limit, "offset": offset})
-        return self._unwrap(st, body).get("files", [])
-
-    def search_files(
-        self,
-        q: Optional[str] = None,
-        space: Optional[str] = None,
-        tag: Optional[str] = None,
-        limit: int = 50,
-    ) -> list[dict[str, Any]]:
-        st, body = self._request(
-            "GET",
-            "/api/v1/files/search",
-            params={"q": q, "space": space, "tag": tag, "limit": limit},
-        )
-        return self._unwrap(st, body).get("files", [])
-
-    def get_file(self, file_id: str) -> dict[str, Any]:
-        st, body = self._request("GET", f"/api/v1/files/{file_id}")
-        return self._unwrap(st, body)
-
-    def request_delete(self, file_id: str) -> dict[str, Any]:
-        st, body = self._request("DELETE", f"/api/v1/files/{file_id}")
-        return self._unwrap(st, body)
-
-    def get_pending_deletes(self) -> list[dict[str, Any]]:
-        st, body = self._request("GET", "/api/v1/files/pending-deletes")
-        return self._unwrap(st, body).get("pending_deletes", [])
-
-    def confirm_delete(self, file_id: str, lease_token: str) -> dict[str, Any]:
-        st, body = self._request("POST", f"/api/v1/files/{file_id}/confirm-delete", {"lease_token": lease_token})
         return self._unwrap(st, body)

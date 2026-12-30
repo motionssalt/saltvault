@@ -47,7 +47,7 @@ jobs:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: |
-          for name in ADMIN_PASSWORD SESSION_ENC_KEY JOB_AUTH_SECRET GH_DISPATCH_TOKEN TELEGRAM_API_ID TELEGRAM_API_HASH; do
+          for name in ADMIN_PASSWORD JOB_AUTH_SECRET GH_DISPATCH_TOKEN TELEGRAM_API_ID TELEGRAM_API_HASH; do
             val="${!name}"
             if [ -n "$val" ]; then
               printf '%s' "$val" | npx wrangler secret put "$name"
@@ -56,6 +56,7 @@ jobs:
               echo "WARNING: missing secret $name"
             fi
           done
+          echo "SESSION_ENC_KEY preserved untouched (never overwritten on normal deploy)."
 
       - name: Deploy Worker
         run: npx wrangler deploy

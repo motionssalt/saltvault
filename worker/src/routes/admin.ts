@@ -100,7 +100,7 @@ export async function handleAdminRoutes(
     if (isHttps) cookieParts.push('Secure');
 
     return json(
-      { ok: true, expires_at: expiresAt },
+      { ok: true, token, expires_at: expiresAt },
       200,
       { 'set-cookie': cookieParts.join('; ') }
     );
@@ -135,6 +135,18 @@ export async function handleAdminRoutes(
   if (!path.startsWith('/api/admin/')) return null;
   if (!(await isAdminAuthenticated(req, env))) {
     return errorResp('UNAUTHORIZED', 'Admin authentication required.', 401);
+  }
+
+  // GET /api/admin/telegram-config (admin-auth only — keeps api_id/api_hash out of Android APK)
+  if (path === '/api/admin/telegram-config' && method === 'GET') {
+    const apiId = Number(env.TELEGRAM_API_ID || 0);
+    const apiHash = String(env.TELEGRAM_API_HASH || '');
+    return json({
+      ok: true,
+      configured: Boolean(apiId > 0 && apiHash),
+      telegram_api_id: apiId > 0 ? apiId : null,
+      telegram_api_hash: apiHash || null,
+    });
   }
 
   // GET /api/admin/slots
@@ -266,8 +278,12 @@ export async function handleAdminRoutes(
 
     let allowedJson: string | null = null;
     if (Array.isArray(body?.allowed_spaces) && body.allowed_spaces.length > 0) {
-      const cleaned = body.allowed_spaces.map((s) => slugifySpace(String(s))).filter(Boolean);
+      const cleaned = [...new Set(body.allowed_spaces.map((s) => slugifySpace(String(s))).filter(Boolean))];
       if (cleaned.length > 0) allowedJson = JSON.stringify(cleaned);
+    }
+    if (!allowedJson) {
+      const autoSlug = slugifySpace(label);
+      if (autoSlug) allowedJson = JSON.stringify([autoSlug]);
     }
     const quotaBytes =
       body?.quota_bytes !== null && body?.quota_bytes !== undefined && Number(body.quota_bytes) > 0
@@ -316,19 +332,17 @@ export async function handleAdminRoutes(
   if (path === '/api/admin/overview' && method === 'GET') {
     const now = nowSec();
     const day = todayUtc();
-    const [slotsRes, capRow, maxCap, statsRow] = await Promise.all([
+    const [slotsRes, capRow, maxCap, countsRow] = await Promise.all([
       env.DB.prepare('SELECT * FROM slots ORDER BY id ASC').all<SlotRow>(),
       env.DB.prepare('SELECT created_count FROM channel_daily_counts WHERE day_utc = ?').bind(day).first<{ created_count: number }>(),
       Promise.resolve(Number(env.MAX_NEW_CHANNELS_PER_DAY || 5)),
       env.DB.prepare(
         `SELECT
-           SUM(CASE WHEN status = 'ready' THEN 1 ELSE 0 END) as ready_files,
-           SUM(CASE WHEN status = 'ready' THEN total_size ELSE 0 END) as ready_bytes,
-           SUM(CASE WHEN status = 'delete_requested' THEN 1 ELSE 0 END) as pending_deletes,
-           SUM(CASE WHEN status = 'uploading' THEN 1 ELSE 0 END) as uploading_files
-         FROM files`
-      ).first<Record<string, number | null>>(),
+           (SELECT COUNT(*) FROM spaces WHERE status = 'ready') as ready_spaces,
+           (SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL) as active_api_keys`
+      ).first<{ ready_spaces: number; active_api_keys: number }>(),
     ]);
+
     return json({
       ok: true,
       slots: (slotsRes.results || []).map((r) => sanitizeSlot(r, now)),
@@ -337,11 +351,10 @@ export async function handleAdminRoutes(
         created_today: Number(capRow?.created_count ?? 0),
         limit_per_day: maxCap,
       },
-      files_summary: {
-        ready_files: Number(statsRow?.ready_files ?? 0),
-        ready_bytes: Number(statsRow?.ready_bytes ?? 0),
-        pending_deletes: Number(statsRow?.pending_deletes ?? 0),
-        uploading_files: Number(statsRow?.uploading_files ?? 0),
+      summary: {
+        ready_spaces: Number(countsRow?.ready_spaces ?? 0),
+        active_api_keys: Number(countsRow?.active_api_keys ?? 0),
+        index_mode: 'telegram_pinned_json_v1',
       },
     });
   }

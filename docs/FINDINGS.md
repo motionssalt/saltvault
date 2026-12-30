@@ -69,3 +69,10 @@
   - Tables present: `admin_sessions`, `api_keys`, `channel_daily_counts`, `file_parts`, `files`, `jobs`, `rate_limits`, `slots`, `spaces`.
 - Sandbox lacks local Java/Gradle/Android SDK and Wrangler, so Android builds/tests/screenshots and Worker deployments will run via GitHub Actions; Worker TypeScript/SQLite tests and Python tests run locally in sandbox (Node 22, Python 3).
 - Round 2 rule: never modify/regenerate `SESSION_ENC_KEY`, never touch `slot-1` row, never run concurrent sessions against `slot-1`.
+
+## 2026-12-30T23:48:20Z — R1 & R2 Verified, Bug Caught, Live D1 Migrated
+- **Bug caught by R2 integration test**: Worker `POST /api/v1/slots/lease` returns `{ ok: true, lease: { lease_token, ... } }`, whereas `transfers.py` read top-level `lease["lease_token"]`. Fixed `transfers.py` to unwrap `lease.get("lease") or lease` cleanly.
+- **Python R1/R2 test suite**: 8/8 passed (7.8s): caption round-trip & 1024-unit UTF-16 truncation guarantee, code filenames & path normalization, merge with tombstones preventing resurrection, full CRUD + `mv` (zero re-uploads, in-place caption edit) + local cache + stale revision merge + missing/corrupt index detection + `rebuild-index`, per-tool channel isolation (2 keys / 2 channels), download `.svpart` resume & SHA-256 failure cleanup, D1 migration helper, and **mocked 1 GiB single-message round-trip** (`part_count=1`, `433.7 MB/s` up, `259.4 MB/s` down, identical SHA-256).
+- **Worker SQLite test suite**: 3/3 passed (215ms): migration drops `file_parts`/`files` without touching `slot-1`; Bearer admin login + admin-only `GET /api/admin/telegram-config` + `410` on legacy `/api/v1/files`; strict per-tool isolation across two API keys.
+- **Live D1 migration**: Backed up legacy tables via `scripts/migrate_d1_files_to_telegram.py` (`spaces=0, files=0, file_parts=0`), executed `DROP TABLE IF EXISTS file_parts; DROP TABLE IF EXISTS files;`, DB shrank 143 KB -> 98 KB. Confirmed `slot-1` untouched (`status=connected`, `tg_user_id=8161038296`, `has_session=1`).
+- **Safety tweak**: Updated `.github/workflows/deploy-worker.yml` so `SESSION_ENC_KEY` is never overwritten during normal deploys.

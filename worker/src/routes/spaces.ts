@@ -1,5 +1,10 @@
 import type { Env } from '../types';
-import { authenticateApiKey, isAdminAuthenticated, isSpaceAllowedForKey } from '../auth';
+import {
+  authenticateApiKey,
+  getKeyAllowedSpaces,
+  isAdminAuthenticated,
+  isSpaceAllowedForKey,
+} from '../auth';
 import { nowSec, randomId, slugifySpace, todayUtc } from '../crypto';
 import { errorResp, json, readJson } from '../http';
 import { verifyActiveLease } from './slots';
@@ -20,8 +25,6 @@ interface SpaceRow {
   attached_existing: number;
   created_at: number;
   updated_at: number;
-  file_count?: number;
-  total_bytes?: number;
 }
 
 function publicSpace(s: SpaceRow) {
@@ -36,8 +39,7 @@ function publicSpace(s: SpaceRow) {
     tg_kind: s.tg_kind,
     attached_existing: Boolean(s.attached_existing),
     last_error: s.last_error,
-    file_count: Number(s.file_count ?? 0),
-    total_bytes: Number(s.total_bytes ?? 0),
+    created_by_key_id: s.created_by_key_id,
     created_at: s.created_at,
     updated_at: s.updated_at,
   };
@@ -49,6 +51,23 @@ export async function handleSpaceRoutes(
   path: string,
   method: string
 ): Promise<Response | null> {
+  // GET /api/v1/whoami — returns key's own scoped tool channel(s)
+  if (path === '/api/v1/whoami' && method === 'GET') {
+    const apiKey = await authenticateApiKey(req, env);
+    if (!apiKey) return errorResp('UNAUTHORIZED', 'Valid SaltVault API key required.', 401);
+    const allowed = getKeyAllowedSpaces(apiKey);
+    return json({
+      ok: true,
+      api_key: {
+        id: apiKey.id,
+        label: apiKey.label,
+        key_prefix: apiKey.key_prefix,
+        allowed_spaces: allowed,
+        default_space: allowed[0] ?? null,
+      },
+    });
+  }
+
   if (!path.startsWith('/api/v1/spaces') && !path.startsWith('/api/admin/spaces')) return null;
 
   const isAdminRoute = path.startsWith('/api/admin/spaces');
@@ -62,21 +81,16 @@ export async function handleSpaceRoutes(
     return errorResp('UNAUTHORIZED', 'Valid SaltVault API key required.', 401);
   }
 
-  // GET /api/v1/spaces OR /api/admin/spaces
+  // GET /api/v1/spaces OR /api/admin/spaces (no D1 files join — index lives in Telegram)
   if ((path === '/api/v1/spaces' || path === '/api/admin/spaces') && method === 'GET') {
     const rows = await env.DB.prepare(
-      `SELECT s.*,
-         COUNT(CASE WHEN f.status = 'ready' THEN 1 END) as file_count,
-         COALESCE(SUM(CASE WHEN f.status = 'ready' THEN f.total_size ELSE 0 END), 0) as total_bytes
-       FROM spaces s
-       LEFT JOIN files f ON f.space_id = s.id
-       GROUP BY s.id
-       ORDER BY s.created_at DESC`
+      'SELECT * FROM spaces ORDER BY created_at DESC'
     ).all<SpaceRow>();
 
     const list = (rows.results || []).filter((s) =>
-      isAdminRoute ? true : isSpaceAllowedForKey(apiKey, s.id, s.slug)
+      isAdminRoute ? true : isSpaceAllowedForKey(apiKey, s.id, s.slug, s.created_by_key_id)
     );
+
     const day = todayUtc();
     const capRow = await env.DB.prepare(
       'SELECT created_count FROM channel_daily_counts WHERE day_utc = ?'
@@ -108,9 +122,8 @@ export async function handleSpaceRoutes(
     const name = String(body?.name ?? '').trim().slice(0, 80);
     const slug = slugifySpace(name);
     if (!slug) return errorResp('INVALID_NAME', 'Space name must include letters or digits.', 400);
-
     if (apiKey && !isSpaceAllowedForKey(apiKey, slug, slug)) {
-      return errorResp('FORBIDDEN_SPACE', 'This API key is not allowed to access that space.', 403);
+      return errorResp('FORBIDDEN_SPACE', 'This API key is not allowed to access that channel.', 403);
     }
 
     const rawChannelId = String(body?.tg_channel_id ?? '').replace(/^-100/, '').trim();
@@ -120,22 +133,21 @@ export async function handleSpaceRoutes(
     const kind = ['channel', 'supergroup', 'group'].includes(String(body?.tg_kind || 'channel'))
       ? String(body?.tg_kind || 'channel')
       : 'channel';
+
     const now = nowSec();
     const id = randomId('spc');
-
     const existing = await env.DB.prepare(
       'SELECT * FROM spaces WHERE slug = ? OR tg_channel_id = ? LIMIT 1'
     )
       .bind(slug, rawChannelId)
       .first<SpaceRow>();
-
     if (existing) {
       if (existing.slug === slug && existing.tg_channel_id === rawChannelId) {
         return json({ ok: true, action: 'existing', space: publicSpace(existing) });
       }
       return errorResp(
         'SPACE_CONFLICT',
-        'A space with that name or Telegram channel ID already exists.',
+        'A channel with that name or Telegram channel ID already exists.',
         409
       );
     }
@@ -165,38 +177,38 @@ export async function handleSpaceRoutes(
   // Only API-key clients below this line
   if (!apiKey) return errorResp('UNAUTHORIZED', 'Valid SaltVault API key required.', 401);
 
-  // POST /api/v1/spaces/ensure { name, lease_token }
+  // POST /api/v1/spaces/ensure { name?, lease_token }
   if (path === '/api/v1/spaces/ensure' && method === 'POST') {
     const body = await readJson<{ name?: string; lease_token?: string }>(req);
-    const name = String(body?.name ?? '').trim().slice(0, 80);
+    const allowed = getKeyAllowedSpaces(apiKey);
+    const rawName = String(body?.name ?? '').trim() || allowed[0] || apiKey.label;
+    const name = rawName.slice(0, 80);
     const slug = slugifySpace(name);
     if (!slug) return errorResp('INVALID_NAME', 'Space name must include letters or digits.', 400);
-
     if (!isSpaceAllowedForKey(apiKey, slug, slug)) {
-      return errorResp('FORBIDDEN_SPACE', 'This API key is not allowed to use that space.', 403);
+      return errorResp('FORBIDDEN_SPACE', 'This API key is scoped to a different tool channel.', 403);
     }
 
     const now = nowSec();
     const existing = await env.DB.prepare('SELECT * FROM spaces WHERE slug = ? LIMIT 1')
       .bind(slug)
       .first<SpaceRow>();
-
     if (existing && existing.status === 'ready') {
+      if (!isSpaceAllowedForKey(apiKey, existing.id, existing.slug, existing.created_by_key_id)) {
+        return errorResp('FORBIDDEN_SPACE', 'This API key cannot access another tool channel.', 403);
+      }
       return json({ ok: true, action: 'existing', space: publicSpace(existing) });
     }
 
-    // Require an active lease when claiming creation rights
     const active = await verifyActiveLease(env, body?.lease_token, apiKey.id);
     if (!active) {
       if (existing && existing.status === 'creating' && (existing.creating_expires_at ?? 0) > now) {
         return json({ ok: true, action: 'wait', retry_after_sec: 2, space: publicSpace(existing) }, 202);
       }
-      return errorResp('LEASE_REQUIRED', 'An active slot lease is required to create a new space.', 409);
+      return errorResp('LEASE_REQUIRED', 'An active slot lease is required to create a new channel.', 409);
     }
 
     const creatingExpiry = now + 90;
-
-    // Atomically insert creating placeholder if it does not exist yet (UNIQUE(slug) prevents duplicates).
     let didInsert = false;
     if (!existing) {
       const candidateId = randomId('spc');
@@ -209,17 +221,14 @@ export async function handleSpaceRoutes(
       didInsert = Number(ins.meta?.changes ?? 0) > 0;
     }
 
-    // Re-read row after race
     const row = await env.DB.prepare('SELECT * FROM spaces WHERE slug = ? LIMIT 1')
       .bind(slug)
       .first<SpaceRow>();
-    if (!row) return errorResp('INTERNAL_ERROR', 'Space record vanished during ensure.', 500);
-
+    if (!row) return errorResp('INTERNAL_ERROR', 'Channel record vanished during ensure.', 500);
     if (row.status === 'ready') {
       return json({ ok: true, action: 'existing', space: publicSpace(row) });
     }
 
-    // Someone else currently holds the creation lock and it hasn't expired
     if (
       row.status === 'creating' &&
       row.creating_lease_id &&
@@ -229,7 +238,6 @@ export async function handleSpaceRoutes(
       return json({ ok: true, action: 'wait', retry_after_sec: 2, space: publicSpace(row) }, 202);
     }
 
-    // Same lease retrying while already holding active creating lock: idempotent without double-counting daily cap.
     if (
       !didInsert &&
       row.status === 'creating' &&
@@ -239,7 +247,6 @@ export async function handleSpaceRoutes(
       return json({ ok: true, action: 'create', idempotent: true, space: publicSpace(row) });
     }
 
-    // If we didn't just acquire it (e.g., previous creating lock expired or status='error'), atomically claim it.
     if (!didInsert) {
       const claimed = await env.DB.prepare(
         `UPDATE spaces SET
@@ -263,16 +270,13 @@ export async function handleSpaceRoutes(
       }
     }
 
-    // Atomically enforce daily channel creation cap (default 5/day UTC)
     const day = todayUtc();
     const maxPerDay = Math.max(1, Number(env.MAX_NEW_CHANNELS_PER_DAY || 5));
-
     await env.DB.prepare(
       'INSERT OR IGNORE INTO channel_daily_counts (day_utc, created_count, updated_at) VALUES (?, 0, ?)'
     )
       .bind(day, now)
       .run();
-
     const bumped = await env.DB.prepare(
       `UPDATE channel_daily_counts
        SET created_count = created_count + 1, updated_at = ?
@@ -283,7 +287,6 @@ export async function handleSpaceRoutes(
       .first<{ created_count: number }>();
 
     if (!bumped) {
-      // Release creation lock so it can be retried tomorrow (or attached manually)
       await env.DB.prepare(
         `UPDATE spaces SET status = 'error', creating_lease_id = NULL, creating_expires_at = NULL, last_error = 'Daily channel creation cap reached', updated_at = ?
          WHERE id = ? AND creating_lease_id = ?`
@@ -306,7 +309,7 @@ export async function handleSpaceRoutes(
     });
   }
 
-  // POST /api/v1/spaces/register { space_id, lease_token, tg_channel_id, tg_access_hash, tg_title, tg_kind }
+  // POST /api/v1/spaces/register
   if (path === '/api/v1/spaces/register' && method === 'POST') {
     const body = await readJson<{
       space_id?: string;
@@ -318,7 +321,7 @@ export async function handleSpaceRoutes(
     }>(req);
 
     const active = await verifyActiveLease(env, body?.lease_token, apiKey.id);
-    if (!active) return errorResp('LEASE_LOST', 'Active lease required to register space.', 409);
+    if (!active) return errorResp('LEASE_LOST', 'Active lease required to register channel.', 409);
 
     const spaceId = String(body?.space_id ?? '').trim();
     const rawChannelId = String(body?.tg_channel_id ?? '').replace(/^-100/, '').trim();
@@ -355,12 +358,12 @@ export async function handleSpaceRoutes(
       .first<SpaceRow>();
 
     if (!updated) {
-      return errorResp('SPACE_CLAIM_LOST', 'Could not register space — claim may have expired.', 409);
+      return errorResp('SPACE_CLAIM_LOST', 'Could not register channel — claim may have expired.', 409);
     }
     return json({ ok: true, space: publicSpace(updated) });
   }
 
-  // POST /api/v1/spaces/fail { space_id, lease_token, error, refund_cap }
+  // POST /api/v1/spaces/fail
   if (path === '/api/v1/spaces/fail' && method === 'POST') {
     const body = await readJson<{
       space_id?: string;
@@ -368,6 +371,7 @@ export async function handleSpaceRoutes(
       error?: string;
       refund_cap?: boolean;
     }>(req);
+
     const active = await verifyActiveLease(env, body?.lease_token, apiKey.id);
     if (!active) return errorResp('LEASE_LOST', 'Active lease required.', 409);
 

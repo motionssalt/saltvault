@@ -291,3 +291,117 @@ class TelethonBackend:
             await self._client.delete_messages(entity, [int(m) for m in message_ids], revoke=True)
         except FloodWaitError as e:
             raise FloodWaitSignal(e.seconds) from e
+
+    async def upload_index_document(
+        self,
+        *,
+        tg_channel_id: str,
+        tg_access_hash: Optional[str],
+        content_bytes: bytes,
+        file_name: str,
+        caption: str,
+    ) -> int:
+        import io
+        from telethon.errors import FloodWaitError  # type: ignore
+        from telethon.tl.types import DocumentAttributeFilename  # type: ignore
+
+        entity = await self._resolve_channel(tg_channel_id, tg_access_hash)
+        bio = io.BytesIO(content_bytes)
+        bio.name = file_name
+        try:
+            msg = await self._client.send_file(
+                entity,
+                file=bio,
+                caption=caption,
+                force_document=True,
+                attributes=[DocumentAttributeFilename(file_name=file_name)],
+            )
+            return int(msg.id)
+        except FloodWaitError as e:
+            raise FloodWaitSignal(e.seconds) from e
+
+    async def pin_message(self, tg_channel_id: str, tg_access_hash: Optional[str], msg_id: int) -> None:
+        from telethon.errors import FloodWaitError  # type: ignore
+
+        entity = await self._resolve_channel(tg_channel_id, tg_access_hash)
+        try:
+            await self._client.pin_message(entity, int(msg_id), notify=False)
+        except FloodWaitError as e:
+            raise FloodWaitSignal(e.seconds) from e
+
+    async def get_pinned_index_message(
+        self,
+        tg_channel_id: str,
+        tg_access_hash: Optional[str],
+    ) -> Optional[tuple[int, bytes]]:
+        from telethon.tl.types import InputMessagesFilterPinned  # type: ignore
+        from .tg_index import INDEX_FILE_NAME, decode_index_caption
+
+        entity = await self._resolve_channel(tg_channel_id, tg_access_hash)
+        pinned = await self._client.get_messages(entity, filter=InputMessagesFilterPinned(), limit=10)
+        candidates: list[tuple[int, int, Any]] = []
+        for msg in pinned or []:
+            if not msg or not getattr(msg, "document", None):
+                continue
+            cap = getattr(msg, "message", "") or ""
+            fname = getattr(getattr(msg, "file", None), "name", "") or ""
+            meta = decode_index_caption(cap)
+            if meta is not None or fname == INDEX_FILE_NAME:
+                rev = int(meta.get("rev") or 0) if meta else 0
+                candidates.append((rev, int(msg.id), msg))
+        if not candidates:
+            # Fallback scan recent 50 messages for unpinned SVIDX1| index
+            recent = await self._client.get_messages(entity, limit=50)
+            for msg in recent or []:
+                if not msg or not getattr(msg, "document", None):
+                    continue
+                cap = getattr(msg, "message", "") or ""
+                meta = decode_index_caption(cap)
+                if meta is not None:
+                    candidates.append((int(meta.get("rev") or 0), int(msg.id), msg))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        _, best_id, best_msg = candidates[0]
+        raw = await self._client.download_media(best_msg, file=bytes)
+        if not isinstance(raw, (bytes, bytearray)):
+            return None
+        return best_id, bytes(raw)
+
+    async def edit_message_caption(
+        self,
+        tg_channel_id: str,
+        tg_access_hash: Optional[str],
+        msg_id: int,
+        caption: str,
+    ) -> None:
+        from telethon.errors import FloodWaitError  # type: ignore
+
+        entity = await self._resolve_channel(tg_channel_id, tg_access_hash)
+        try:
+            await self._client.edit_message(entity, int(msg_id), text=caption)
+        except FloodWaitError as e:
+            raise FloodWaitSignal(e.seconds) from e
+
+    async def list_channel_messages(
+        self,
+        tg_channel_id: str,
+        tg_access_hash: Optional[str],
+    ) -> list[dict[str, Any]]:
+        entity = await self._resolve_channel(tg_channel_id, tg_access_hash)
+        out: list[dict[str, Any]] = []
+        async for msg in self._client.iter_messages(entity, reverse=True):
+            if not msg or not getattr(msg, "document", None):
+                continue
+            fobj = getattr(msg, "file", None)
+            out.append(
+                {
+                    "msg_id": int(msg.id),
+                    "caption": getattr(msg, "message", "") or "",
+                    "file_name": getattr(fobj, "name", "") or "",
+                    "size": int(getattr(fobj, "size", 0) or 0),
+                    "mime_type": getattr(fobj, "mime_type", "") or "application/octet-stream",
+                    "is_pinned": bool(getattr(msg, "pinned", False)),
+                }
+            )
+        return out

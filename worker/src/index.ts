@@ -34,7 +34,7 @@ export async function handleRequest(req: Request, env: Env): Promise<Response> {
       {
         ok: dbOk,
         service: 'saltvault-control-plane',
-        version: '0.2.0',
+        version: '0.3.0',
         db: dbOk ? 'ok' : 'error',
         slots_configured: slotCount,
         timestamp: nowSec(),

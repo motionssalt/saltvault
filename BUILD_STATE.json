@@ -94,7 +94,7 @@
       "CLOUDFLARE_ACCOUNT_ID"
     ]
   },
-  "last_updated": "2026-12-30T23:44:12Z",
+  "last_updated": "2026-12-30T23:48:20Z",
   "last_session_note": "All queued items Q1-Q7 implemented, deployed live (v0.2.0), and verified via Worker SQLite tests, Python mocked tests (including 1 GiB round-trip), and Playwright browser tests with 8 screenshots committed in reports/screenshots/. Real Telegram login and 1 GB real-account benchmark remain pending Victor.",
   "fix_round_2": {
     "status": "in_progress",
@@ -102,14 +102,14 @@
       {
         "id": "R1",
         "title": "Index inside Telegram",
-        "status": "pending",
-        "notes": "Pinned index.json per channel, compact machine-readable captions, local cache, rebuild-index, D1 migration & removal of file tables, docs/INDEX_FORMAT.md."
+        "status": "done",
+        "notes": "Telegram index v1 (SV1| captions, sv_<id>.<ext> code names, pinned index.json, atomic upload->pin->delete-old, tombstones, local cache, rebuild-index, docs/INDEX_FORMAT.md). Live D1 migrated (0 legacy rows backed up; file_parts & files dropped; slot-1 untouched & connected)."
       },
       {
         "id": "R2",
         "title": "Per-tool channels, client and CLI",
-        "status": "pending",
-        "notes": "Auto per-tool channel on first use, API key scoped to tool channel(s), put/get/ls/search/mv/rm/rebuild-index with folder paths, update docs/USING_SALTVAULT.md."
+        "status": "done",
+        "notes": "Per-tool channel isolation enforced in Worker & client (GET /api/v1/whoami, auto-scoped allowed_spaces, 403 FORBIDDEN_SPACE cross-tool). CLI/client support put/get/ls/search/mv/mkdir/rm/rebuild-index. Infrequent heartbeats (120s/300s) + throttled last_used_at. Mocked 1 GiB single-message round-trip passed (433.7 MB/s up, 259.4 MB/s down). Updated docs/USING_SALTVAULT.md."
       },
       {
         "id": "R3",
@@ -141,7 +141,7 @@
     "known_issues": [
       "Real-Telegram tests cannot run on slot-1 concurrently or without risking AUTH_KEY_DUPLICATED; all automated tests use mocks. Real phone login & real 1 GB transfer test remain pending Victor."
     ],
-    "last_updated": "2026-12-30T23:44:12Z",
-    "last_session_note": "Round 2 initialized. Pre-checked live D1 (slot-1 connected, 0 spaces/files/parts/keys). Saved docs/BUILD_PROMPT_ROUND2.md."
+    "last_updated": "2026-12-30T23:48:20Z",
+    "last_session_note": "R1 and R2 complete & verified (3/3 Worker tests, 8/8 Python tests incl. 1 GiB mock). Live D1 file tables dropped after backup; slot-1 still connected (has_session=1). Starting R3 (Android app)."
   }
 }
