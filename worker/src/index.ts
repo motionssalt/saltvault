@@ -7,7 +7,7 @@ import { handleLoginRoutes } from './routes/login';
 import { handleSlotRoutes } from './routes/slots';
 import { handleSpaceRoutes } from './routes/spaces';
 import { handleFileRoutes } from './routes/files';
-import { renderConnectPage, renderLibraryPage } from './ui/pages';
+import { renderConnectPage, renderHomePage } from './ui/pages';
 
 export async function handleRequest(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
@@ -44,8 +44,11 @@ export async function handleRequest(req: Request, env: Env): Promise<Response> {
   }
 
   // HTML pages
-  if ((path === '/' || path === '/library') && method === 'GET') {
-    return html(renderLibraryPage());
+  if (path === '/' && method === 'GET') {
+    return html(renderHomePage(false), 200);
+  }
+  if (path === '/library' && method === 'GET') {
+    return html(renderHomePage(true), 410);
   }
   if ((path === '/connect' || path === '/login') && method === 'GET') {
     return html(renderConnectPage());

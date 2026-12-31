@@ -179,6 +179,14 @@ test('R2 health, Bearer admin login, telegram-config auth, and overview without 
   assert.equal(overview.status, 200);
   assert.equal(overview.json.summary.index_mode, 'telegram_pinned_json_v1');
 
+  // Web home points to Android app; /library returns 410 GONE; /connect stays 200
+  const home = await reqJson(env, 'GET', '/');
+  assert.equal(home.status, 200);
+  assert.ok(home.json.raw.includes('Android'));
+  const lib = await reqJson(env, 'GET', '/library');
+  assert.equal(lib.status, 410);
+  const conn = await reqJson(env, 'GET', '/connect');
+  assert.equal(conn.status, 200);
   // Legacy /api/v1/files returns 410 GONE
   const legacy = await reqJson(env, 'GET', '/api/v1/files');
   assert.equal(legacy.status, 410);
