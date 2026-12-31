@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Deep obsidian hexagonal vault shield (centered in 66dp safe zone) -->
+    <path
+        android:fillColor="#FF0B1117"
+        android:pathData="M54,23L80,38.5L80,69.5L54,85L28,69.5L28,38.5Z" />
+    <!-- Faceted cubic salt crystal inside vault -->
+    <path
+        android:fillColor="#FFF8FAFC"
+        android:pathData="M54,35L70,44.5L54,54L38,44.5Z" />
+    <path
+        android:fillColor="#FF5EEAD4"
+        android:pathData="M38,44.5L54,54L54,73L38,63.5Z" />
+    <path
+        android:fillColor="#FF14B8A6"
+        android:pathData="M70,44.5L54,54L54,73L70,63.5Z" />
+</vector>

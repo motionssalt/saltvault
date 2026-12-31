@@ -1,0 +1,19 @@
+name = "saltvault"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "saltvault-db"
+database_id = "31ffcdfb-ddaa-463d-9330-373914eafaa1"
+
+[vars]
+GITHUB_OWNER = "motionssalt"
+GITHUB_REPO = "saltvault"
+LOGIN_WORKFLOW_FILE = "telegram-login.yml"
+MAX_NEW_CHANNELS_PER_DAY = "5"
+DEFAULT_LEASE_TTL_SEC = "300"
+DEFAULT_SAFETY_COOLDOWN_SEC = "60"
+DEFAULT_CLEAN_RELEASE_COOLDOWN_SEC = "5"
+LOGIN_JOB_TIMEOUT_SEC = "300"

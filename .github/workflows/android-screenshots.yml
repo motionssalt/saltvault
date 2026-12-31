@@ -1,0 +1,87 @@
+name: Android Emulator UI Tests & Screenshots
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: android-screenshots
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free runner disk space for Android emulator
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android/sdk/ndk || true
+          df -h /
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK 35
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(command -v sdkmanager || ls -d "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER" && test -x "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          set -o pipefail
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build debug & androidTest APKs
+        working-directory: android
+        run: gradle assembleDebug assembleDebugAndroidTest --no-daemon
+
+      - name: Enable KVM group perms (if present)
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo "KVM available"
+            sudo chmod 666 /dev/kvm || true
+          fi
+
+      - name: Run Compose UI screenshot tests on Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          ram-size: 2048M
+          disable-animations: true
+          emulator-boot-timeout: 300
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -e class com.motionssalt.saltvault.SaltVaultUiScreenshotTest com.motionssalt.saltvault.test/androidx.test.runner.AndroidJUnitRunner
+            mkdir -p reports/android_screenshots
+            adb pull /sdcard/Android/data/com.motionssalt.saltvault/files/screenshots/. reports/android_screenshots/
+            ls -lh reports/android_screenshots/
+
+      - name: Commit screenshots to repo
+        run: |
+          if [ -n "$(git status --porcelain reports/android_screenshots)" ]; then
+            git config user.name "MOTIONSALT CI"
+            git config user.email "ci@motionssalt.local"
+            git add reports/android_screenshots
+            git commit -m "CI: add SaltVault Android dark & light UI screenshots [skip ci]"
+            git push origin HEAD:main
+          fi
