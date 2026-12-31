@@ -316,8 +316,8 @@ class TdLibClient(
     suspend fun commitChannelIndex(
         bareChannelId: String,
         toolSlug: String,
-        mutate: (ChannelIndex) -> ChannelIndex,
         extraOldMsgIds: List<Long> = emptyList(),
+        mutate: (ChannelIndex) -> ChannelIndex,
     ): ChannelIndex = withContext(Dispatchers.IO) {
         val chatId = resolveChatId(bareChannelId)
         val (base, pinnedMsgId) = loadChannelIndex(bareChannelId, toolSlug, useCache = false)
@@ -456,7 +456,7 @@ class TdLibClient(
             /* caption = */ TdApi.FormattedText(caption, emptyArray()),
         )
         val tempMsg = sendSuspend(
-            TdApi.SendMessage(chatId, 0L, null, null, null, inputContent),
+            TdApi.SendMessage(chatId, null, null, null, null, inputContent),
         )
         val waiter = CompletableDeferred<TdApi.Message>()
         val tempTdFileId = (tempMsg.content as? TdApi.MessageDocument)?.document?.document?.id ?: 0
