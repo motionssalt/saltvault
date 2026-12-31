@@ -7,7 +7,7 @@ import {
   isAdminAuthenticated,
   verifyAdminPassword,
 } from '../auth';
-import { nowSec, randomId, randomToken, sha256Hex, slugifySpace, todayUtc } from '../crypto';
+import { decryptSecret, encryptSecret, nowSec, randomId, randomToken, sha256Hex, slugifySpace, todayUtc } from '../crypto';
 import { errorResp, json, readJson } from '../http';
 
 export function sanitizeSlot(s: SlotRow, now = nowSec()) {
@@ -248,13 +248,23 @@ export async function handleAdminRoutes(
   // GET /api/admin/api-keys
   if (path === '/api/admin/api-keys' && method === 'GET') {
     const rows = await env.DB.prepare(
-      'SELECT id, label, key_prefix, allowed_spaces_json, quota_bytes, created_at, last_used_at, revoked_at FROM api_keys ORDER BY created_at DESC'
+      `SELECT id, label, key_prefix, allowed_spaces_json, quota_bytes, created_at, last_used_at, revoked_at,
+              (key_enc IS NOT NULL AND key_enc != '') as has_secret
+       FROM api_keys ORDER BY created_at DESC`
     ).all();
     return json({
       ok: true,
       api_keys: (rows.results || []).map((k: Record<string, unknown>) => ({
-        ...k,
+        id: k.id,
+        label: k.label,
+        key_prefix: k.key_prefix,
+        allowed_spaces_json: k.allowed_spaces_json,
         allowed_spaces: k.allowed_spaces_json ? JSON.parse(String(k.allowed_spaces_json)) : null,
+        quota_bytes: k.quota_bytes,
+        created_at: k.created_at,
+        last_used_at: k.last_used_at,
+        revoked_at: k.revoked_at,
+        has_secret: Boolean(k.has_secret),
       })),
     });
   }
@@ -273,6 +283,7 @@ export async function handleAdminRoutes(
     const keyPrefix = `sv_${rawSuffix.slice(0, 8)}`;
     const rawKey = `sv_${rawSuffix}`;
     const keyHash = await sha256Hex(rawKey);
+    const keyEnc = await encryptSecret(rawKey, env.SESSION_ENC_KEY);
     const id = randomId('key');
     const now = nowSec();
 
@@ -291,9 +302,9 @@ export async function handleAdminRoutes(
         : null;
 
     await env.DB.prepare(
-      'INSERT INTO api_keys (id, label, key_prefix, key_hash, allowed_spaces_json, quota_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO api_keys (id, label, key_prefix, key_hash, key_enc, allowed_spaces_json, quota_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     )
-      .bind(id, label, keyPrefix, keyHash, allowedJson, quotaBytes, now)
+      .bind(id, label, keyPrefix, keyHash, keyEnc, allowedJson, quotaBytes, now)
       .run();
 
     return json(
@@ -303,29 +314,142 @@ export async function handleAdminRoutes(
           id,
           label,
           key_prefix: keyPrefix,
-          raw_key: rawKey, // Shown ONCE on creation; never stored or retrievable again.
+          raw_key: rawKey,
+          has_secret: true,
           allowed_spaces: allowedJson ? JSON.parse(allowedJson) : null,
           quota_bytes: quotaBytes,
           created_at: now,
         },
-        note: 'Copy this key now. It cannot be shown again. Space limits and quotas are enforced by the client and index, not by Telegram.',
+        note: 'API key saved encrypted in D1 so you can view or copy it anytime in the SaltVault app.',
       },
       201
     );
   }
 
-  // DELETE /api/admin/api-keys/:id (revoke)
-  const keyRevokeMatch = path.match(/^\/api\/admin\/api-keys\/([a-zA-Z0-9_-]+)$/);
-  if (keyRevokeMatch && method === 'DELETE') {
-    const id = keyRevokeMatch[1];
+  // POST /api/admin/api-keys/:id/reveal
+  const keyRevealMatch = path.match(/^\/api\/admin\/api-keys\/([a-zA-Z0-9_-]+)\/reveal$/);
+  if (keyRevealMatch && method === 'POST') {
+    const id = keyRevealMatch[1];
+    const row = await env.DB.prepare(
+      'SELECT id, label, key_prefix, key_enc, allowed_spaces_json, revoked_at FROM api_keys WHERE id = ?'
+    )
+      .bind(id)
+      .first<{
+        id: string;
+        label: string;
+        key_prefix: string;
+        key_enc: string | null;
+        allowed_spaces_json: string | null;
+        revoked_at: number | null;
+      }>();
+    if (!row) return errorResp('NOT_FOUND', 'API key not found.', 404);
+    if (!row.key_enc) {
+      return errorResp(
+        'KEY_SECRET_UNAVAILABLE',
+        'This key was created before key viewing was added. Tap Rotate to create a new key you can view anytime.',
+        404
+      );
+    }
+    const rawKey = await decryptSecret(row.key_enc, env.SESSION_ENC_KEY);
+    return json({
+      ok: true,
+      id: row.id,
+      label: row.label,
+      key_prefix: row.key_prefix,
+      raw_key: rawKey,
+      allowed_spaces: row.allowed_spaces_json ? JSON.parse(row.allowed_spaces_json) : null,
+      revoked_at: row.revoked_at,
+    });
+  }
+
+  // POST /api/admin/api-keys/:id/revoke
+  const keyRevokePostMatch = path.match(/^\/api\/admin\/api-keys\/([a-zA-Z0-9_-]+)\/revoke$/);
+  if (keyRevokePostMatch && method === 'POST') {
+    const id = keyRevokePostMatch[1];
     const now = nowSec();
     const res = await env.DB.prepare(
       'UPDATE api_keys SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ? RETURNING id, revoked_at'
     )
       .bind(now, id)
+      .first<{ id: string; revoked_at: number }>();
+    if (!res) return errorResp('NOT_FOUND', 'API key not found.', 404);
+    return json({ ok: true, id: res.id, revoked_at: res.revoked_at });
+  }
+
+  // POST /api/admin/api-keys/:id/rotate (revoke old key & create brand-new active key with same tool channel)
+  const keyRotateMatch = path.match(/^\/api\/admin\/api-keys\/([a-zA-Z0-9_-]+)\/rotate$/);
+  if (keyRotateMatch && method === 'POST') {
+    const oldId = keyRotateMatch[1];
+    const existing = await env.DB.prepare(
+      'SELECT id, label, allowed_spaces_json, quota_bytes FROM api_keys WHERE id = ?'
+    )
+      .bind(oldId)
+      .first<{
+        id: string;
+        label: string;
+        allowed_spaces_json: string | null;
+        quota_bytes: number | null;
+      }>();
+    if (!existing) return errorResp('NOT_FOUND', 'API key not found.', 404);
+
+    const rawSuffix = randomToken(24);
+    const keyPrefix = `sv_${rawSuffix.slice(0, 8)}`;
+    const rawKey = `sv_${rawSuffix}`;
+    const keyHash = await sha256Hex(rawKey);
+    const keyEnc = await encryptSecret(rawKey, env.SESSION_ENC_KEY);
+    const newId = randomId('key');
+    const now = nowSec();
+
+    await env.DB.prepare(
+      'UPDATE api_keys SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?'
+    )
+      .bind(now, oldId)
+      .run();
+
+    await env.DB.prepare(
+      'INSERT INTO api_keys (id, label, key_prefix, key_hash, key_enc, allowed_spaces_json, quota_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+      .bind(
+        newId,
+        existing.label,
+        keyPrefix,
+        keyHash,
+        keyEnc,
+        existing.allowed_spaces_json,
+        existing.quota_bytes,
+        now
+      )
+      .run();
+
+    return json(
+      {
+        ok: true,
+        rotated_from_id: oldId,
+        api_key: {
+          id: newId,
+          label: existing.label,
+          key_prefix: keyPrefix,
+          raw_key: rawKey,
+          has_secret: true,
+          allowed_spaces: existing.allowed_spaces_json ? JSON.parse(existing.allowed_spaces_json) : null,
+          quota_bytes: existing.quota_bytes,
+          created_at: now,
+        },
+        note: 'Old key revoked and replaced with a new key for the same channel.',
+      },
+      201
+    );
+  }
+
+  // DELETE /api/admin/api-keys/:id (permanently delete key row)
+  const keyDeleteMatch = path.match(/^\/api\/admin\/api-keys\/([a-zA-Z0-9_-]+)$/);
+  if (keyDeleteMatch && method === 'DELETE') {
+    const id = keyDeleteMatch[1];
+    const res = await env.DB.prepare('DELETE FROM api_keys WHERE id = ? RETURNING id')
+      .bind(id)
       .first();
     if (!res) return errorResp('NOT_FOUND', 'API key not found.', 404);
-    return json({ ok: true, id, revoked_at: now });
+    return json({ ok: true, id, deleted: true });
   }
 
   // GET /api/admin/overview

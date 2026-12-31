@@ -98,6 +98,7 @@ fun SaltVaultRoot(app: SaltVaultApp) {
     var accessLoading by remember { mutableStateOf(false) }
     var accessError by remember { mutableStateOf<String?>(null) }
     var createdKey by remember { mutableStateOf<CreatedApiKey?>(null) }
+    var revealedKey by remember { mutableStateOf<Pair<ApiKeyInfo, String>?>(null) }
 
     var slotLoginTarget by remember { mutableStateOf<SlotInfo?>(null) }
     var slotLoginJob by remember { mutableStateOf<ConnectJobStatus?>(null) }
@@ -444,6 +445,7 @@ fun SaltVaultRoot(app: SaltVaultApp) {
                             apiKeys = apiKeys,
                             localAccount = localAccount,
                             createdKey = createdKey,
+                            revealedKey = revealedKey,
                             loading = accessLoading,
                             error = accessError,
                             slotLoginJob = slotLoginJob,
@@ -496,6 +498,32 @@ fun SaltVaultRoot(app: SaltVaultApp) {
                             },
                             onRevokeApiKey = { key ->
                                 scope.launch { runCatching { app.workerApi.revokeApiKey(key.id); refreshAccess() }.onFailure { accessError = it.message } }
+                            },
+                            onRevealApiKey = { key ->
+                                scope.launch {
+                                    runCatching {
+                                        val raw = app.workerApi.revealApiKey(key.id)
+                                        revealedKey = key to raw
+                                    }.onFailure { accessError = it.message }
+                                }
+                            },
+                            onDismissRevealedKey = { revealedKey = null },
+                            onRotateApiKey = { key ->
+                                scope.launch {
+                                    runCatching {
+                                        createdKey = app.workerApi.rotateApiKey(key.id)
+                                        refreshAccess()
+                                    }.onFailure { accessError = it.message }
+                                }
+                            },
+                            onDeleteApiKey = { key ->
+                                scope.launch {
+                                    runCatching {
+                                        app.workerApi.deleteApiKey(key.id)
+                                        if (revealedKey?.first?.id == key.id) revealedKey = null
+                                        refreshAccess()
+                                    }.onFailure { accessError = it.message }
+                                }
                             },
                         )
                         else -> SettingsScreen(

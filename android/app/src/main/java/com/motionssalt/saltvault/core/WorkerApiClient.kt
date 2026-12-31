@@ -41,6 +41,7 @@ data class ApiKeyInfo(
     val createdAt: Long,
     val lastUsedAt: Long?,
     val revokedAt: Long?,
+    val hasSecret: Boolean = false,
 )
 
 data class CreatedApiKey(
@@ -223,6 +224,24 @@ class WorkerApiClient(private val store: SecureStore) {
         runCatching { request("POST", "/api/connect/cancel", JSONObject().put("job_id", jobId)) }
     }
 
+    private fun parseCreatedApiKey(k: JSONObject): CreatedApiKey {
+        val spaces = k.optJSONArray("allowed_spaces")
+        val spaceList = if (spaces != null) (0 until spaces.length()).map { spaces.optString(it) } else emptyList()
+        return CreatedApiKey(
+            info = ApiKeyInfo(
+                id = k.getString("id"),
+                label = k.optString("label"),
+                keyPrefix = k.optString("key_prefix"),
+                allowedSpaces = spaceList,
+                createdAt = k.optLong("created_at", 0L),
+                lastUsedAt = null,
+                revokedAt = if (k.isNull("revoked_at")) null else k.optLong("revoked_at"),
+                hasSecret = k.optBoolean("has_secret", true),
+            ),
+            rawKey = k.getString("raw_key"),
+        )
+    }
+
     suspend fun listApiKeys(): List<ApiKeyInfo> {
         val res = request("GET", "/api/admin/api-keys")
         val arr = res.optJSONArray("api_keys") ?: JSONArray()
@@ -238,6 +257,7 @@ class WorkerApiClient(private val store: SecureStore) {
                 createdAt = k.optLong("created_at", 0L),
                 lastUsedAt = if (k.isNull("last_used_at")) null else k.optLong("last_used_at"),
                 revokedAt = if (k.isNull("revoked_at")) null else k.optLong("revoked_at"),
+                hasSecret = k.optBoolean("has_secret", false),
             )
         }
     }
@@ -248,24 +268,24 @@ class WorkerApiClient(private val store: SecureStore) {
             body.put("allowed_spaces", JSONArray().put(toolSlug.trim().lowercase()))
         }
         val res = request("POST", "/api/admin/api-keys", body)
-        val k = res.getJSONObject("api_key")
-        val spaces = k.optJSONArray("allowed_spaces")
-        val spaceList = if (spaces != null) (0 until spaces.length()).map { spaces.optString(it) } else emptyList()
-        return CreatedApiKey(
-            info = ApiKeyInfo(
-                id = k.getString("id"),
-                label = k.optString("label"),
-                keyPrefix = k.optString("key_prefix"),
-                allowedSpaces = spaceList,
-                createdAt = k.optLong("created_at", 0L),
-                lastUsedAt = null,
-                revokedAt = null,
-            ),
-            rawKey = k.getString("raw_key"),
-        )
+        return parseCreatedApiKey(res.getJSONObject("api_key"))
+    }
+
+    suspend fun revealApiKey(keyId: String): String {
+        val res = request("POST", "/api/admin/api-keys/$keyId/reveal", JSONObject())
+        return res.getString("raw_key")
+    }
+
+    suspend fun rotateApiKey(keyId: String): CreatedApiKey {
+        val res = request("POST", "/api/admin/api-keys/$keyId/rotate", JSONObject())
+        return parseCreatedApiKey(res.getJSONObject("api_key"))
     }
 
     suspend fun revokeApiKey(keyId: String) {
+        request("POST", "/api/admin/api-keys/$keyId/revoke", JSONObject())
+    }
+
+    suspend fun deleteApiKey(keyId: String) {
         request("DELETE", "/api/admin/api-keys/$keyId")
     }
 }

@@ -70,7 +70,7 @@ class SaltVaultUiScreenshotTest {
         SlotInfo("slot-3", "Slot 3 (Backup)", "empty", false, null, null, null, false, 2097152000L, "unavailable", null, null),
     )
     private val sampleKeys = listOf(
-        ApiKeyInfo("k1", "Video Editor", "sv_8f3a1c9d", listOf("video-editor"), 1735500000L, 1735580000L, null),
+        ApiKeyInfo("k1", "Video Editor", "sv_8f3a1c9d", listOf("video-editor"), 1735500000L, 1735580000L, null, hasSecret = true),
         ApiKeyInfo("k2", "Clip Tools", "sv_4b7e2d1a", listOf("clip-tools"), 1735510000L, null, null),
     )
     private val sampleAcct = TgAccountSummary(8161038296L, "Victor", "saltvault_app", "+234***9431", false)
@@ -111,10 +111,10 @@ class SaltVaultUiScreenshotTest {
         TransfersScreen(sampleTasks, {}, {}, {}, {}, {})
     }
     @Test fun s05_access_slots_dark() = capture("05_access_slots_dark", true) {
-        AccessScreen(sampleSlots, sampleKeys, sampleAcct, null, false, null, null, null, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, {})
+        AccessScreen(sampleSlots, sampleKeys, sampleAcct, null, null, false, null, null, null, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, {})
     }
     @Test fun s05_access_slots_light() = capture("05_access_slots_light", false) {
-        AccessScreen(sampleSlots, sampleKeys, sampleAcct, null, false, null, null, null, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, {})
+        AccessScreen(sampleSlots, sampleKeys, sampleAcct, null, null, false, null, null, null, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, {})
     }
     @Test fun s06_settings_dark() = capture("06_settings_dark", true) {
         SettingsScreen(ThemeMode.DARK, "https://saltvault.motionssalt.workers.dev", "primary:SaltVault Downloads", sampleAcct, true, false, {}, {}, {}, {}, {}, {}, {}, {})

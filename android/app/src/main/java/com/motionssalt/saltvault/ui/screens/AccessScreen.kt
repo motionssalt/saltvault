@@ -16,12 +16,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,6 +74,7 @@ fun AccessScreen(
     apiKeys: List<ApiKeyInfo>,
     localAccount: TgAccountSummary?,
     createdKey: CreatedApiKey?,
+    revealedKey: Pair<ApiKeyInfo, String>? = null,
     loading: Boolean,
     error: String?,
     slotLoginJob: ConnectJobStatus?,
@@ -87,6 +91,10 @@ fun AccessScreen(
     onDismissCreatedKey: () -> Unit,
     onCopyText: (String) -> Unit,
     onRevokeApiKey: (ApiKeyInfo) -> Unit,
+    onRevealApiKey: (ApiKeyInfo) -> Unit = {},
+    onDismissRevealedKey: () -> Unit = {},
+    onRotateApiKey: (ApiKeyInfo) -> Unit = {},
+    onDeleteApiKey: (ApiKeyInfo) -> Unit = {},
 ) {
     var tab by remember { mutableIntStateOf(0) }
     var showAddSlot by remember { mutableStateOf(false) }
@@ -94,6 +102,8 @@ fun AccessScreen(
     var loginSlotPrompt by remember { mutableStateOf<SlotInfo?>(null) }
     var logoutTarget by remember { mutableStateOf<SlotInfo?>(null) }
     var revokeTarget by remember { mutableStateOf<ApiKeyInfo?>(null) }
+    var rotateTarget by remember { mutableStateOf<ApiKeyInfo?>(null) }
+    var deleteTarget by remember { mutableStateOf<ApiKeyInfo?>(null) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -127,7 +137,7 @@ fun AccessScreen(
                     selected = tab == 1,
                     onClick = { tab = 1 },
                     shape = SegmentedButtonDefaults.itemShape(1, 2),
-                ) { Text("API Keys (${apiKeys.count { it.revokedAt == null }})") }
+                ) { Text("API Keys (${apiKeys.size})") }
             }
 
             if (!error.isNullOrBlank()) {
@@ -143,7 +153,6 @@ fun AccessScreen(
                     contentPadding = PaddingValues(SaltSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(SaltSpacing.xs),
                 ) {
-                    // Own local Android TDLib slot card
                     item {
                         VaultCard(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                             Row(
@@ -229,28 +238,89 @@ fun AccessScreen(
                     ) {
                         items(apiKeys, key = { it.id }) { key ->
                             val revoked = key.revokedAt != null
+                            val cs = MaterialTheme.colorScheme
                             VaultCard {
-                                Row(
-                                    modifier = Modifier.padding(SaltSpacing.sm),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(Icons.Rounded.Key, contentDescription = null, tint = if (revoked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
-                                    Spacer(Modifier.width(SaltSpacing.sm))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(key.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(modifier = Modifier.padding(SaltSpacing.sm)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Rounded.Key,
+                                            contentDescription = null,
+                                            tint = if (revoked) cs.onSurfaceVariant else cs.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Spacer(Modifier.width(SaltSpacing.sm))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                key.label,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                "${key.keyPrefix}...  ·  channel: ${key.allowedSpaces.joinToString(", ").ifBlank { "default" }}",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                                color = cs.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Spacer(Modifier.width(SaltSpacing.xs))
+                                        if (revoked) {
+                                            StatusBadge("REVOKED", cs.error, cs.errorContainer)
+                                        } else {
+                                            StatusBadge("ACTIVE", cs.primary, cs.primaryContainer)
+                                        }
+                                    }
+
+                                    if (!key.hasSecret) {
+                                        Spacer(Modifier.height(6.dp))
                                         Text(
-                                            "${key.keyPrefix}...  ·  channel: ${key.allowedSpaces.joinToString(", ").ifBlank { "default" }}",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                            "Created before key viewing was added. Rotate to get a viewable key.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurfaceVariant,
                                         )
                                     }
-                                    if (revoked) {
-                                        StatusBadge("REVOKED", MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.errorContainer)
-                                    } else {
-                                        TextButton(onClick = { revokeTarget = key }) {
-                                            Text("Revoke", color = MaterialTheme.colorScheme.error)
+
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            TextButton(
+                                                onClick = { onRevealApiKey(key) },
+                                                enabled = key.hasSecret,
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("View")
+                                            }
+                                            TextButton(
+                                                onClick = { rotateTarget = key },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Autorenew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Rotate")
+                                            }
+                                            if (!revoked) {
+                                                TextButton(
+                                                    onClick = { revokeTarget = key },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                ) {
+                                                    Text("Revoke", color = cs.error)
+                                                }
+                                            }
+                                        }
+                                        IconButton(onClick = { deleteTarget = key }) {
+                                            Icon(
+                                                Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Delete API key",
+                                                tint = cs.error,
+                                                modifier = Modifier.size(20.dp),
+                                            )
                                         }
                                     }
                                 }
@@ -326,11 +396,11 @@ fun AccessScreen(
     createdKey?.let { ck ->
         AlertDialog(
             onDismissRequest = onDismissCreatedKey,
-            title = { Text("Copy API key now") },
+            title = { Text("Copy API key") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(SaltSpacing.xs)) {
                     Text(
-                        "This key is shown only once. Channel: ${ck.info.allowedSpaces.joinToString(", ")}",
+                        "Channel: ${ck.info.allowedSpaces.joinToString(", ").ifBlank { "default" }}. Saved encrypted so you can view or copy it again anytime.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -352,6 +422,41 @@ fun AccessScreen(
                 }
             },
             confirmButton = { Button(onClick = onDismissCreatedKey) { Text("Done") } },
+        )
+    }
+
+    revealedKey?.let { (info, rawKey) ->
+        AlertDialog(
+            onDismissRequest = onDismissRevealedKey,
+            title = { Text("API key: ${info.label}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(SaltSpacing.xs)) {
+                    Text(
+                        buildString {
+                            append("Channel: ${info.allowedSpaces.joinToString(", ").ifBlank { "default" }}")
+                            if (info.revokedAt != null) append("  ·  REVOKED")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (info.revokedAt != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    VaultCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                        Row(
+                            modifier = Modifier.padding(SaltSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                rawKey,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { onCopyText(rawKey) }) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy")
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { Button(onClick = onDismissRevealedKey) { Text("Close") } },
         )
     }
 
@@ -449,11 +554,40 @@ fun AccessScreen(
     revokeTarget?.let { key ->
         ConfirmDialog(
             title = "Revoke '${key.label}'?",
-            message = "Tools using this key immediately lose access to their channel.",
+            message = "Tools using this key immediately lose access to their channel. You can rotate or delete it later.",
             confirmLabel = "Revoke",
             destructive = true,
             onConfirm = { onRevokeApiKey(key); revokeTarget = null },
             onDismiss = { revokeTarget = null },
+        )
+    }
+
+    rotateTarget?.let { key ->
+        val ch = key.allowedSpaces.joinToString(", ").ifBlank { "default" }
+        val msg = if (key.revokedAt == null) {
+            "Revokes this key and creates a brand-new active key for channel '$ch'."
+        } else {
+            "Creates a brand-new active key for channel '$ch' with the same settings."
+        }
+        ConfirmDialog(
+            title = "Rotate '${key.label}'?",
+            message = msg,
+            confirmLabel = "Rotate",
+            destructive = false,
+            onConfirm = { onRotateApiKey(key); rotateTarget = null },
+            onDismiss = { rotateTarget = null },
+        )
+    }
+
+    deleteTarget?.let { key ->
+        val suffix = if (key.revokedAt == null) " Tools using it immediately lose access." else ""
+        ConfirmDialog(
+            title = "Delete '${key.label}'?",
+            message = "Permanently removes this API key from SaltVault.$suffix",
+            confirmLabel = "Delete",
+            destructive = true,
+            onConfirm = { onDeleteApiKey(key); deleteTarget = null },
+            onDismiss = { deleteTarget = null },
         )
     }
 }

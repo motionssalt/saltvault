@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
   label TEXT NOT NULL,
   key_prefix TEXT NOT NULL,                 -- safe display prefix e.g. sv_ab12cd34
   key_hash TEXT NOT NULL UNIQUE,            -- SHA-256(raw_key)
+  key_enc TEXT,                             -- AES-256-GCM encrypted raw key (admin reveal)
   allowed_spaces_json TEXT,                 -- JSON array of allowed tool channel slugs (1 tool per key by default)
   quota_bytes INTEGER,                      -- optional advisory quota
   created_at INTEGER NOT NULL,

@@ -271,3 +271,71 @@ test('R2 per-tool channel isolation: two keys get separate channels and cannot c
   await reqJson(env, 'POST', '/api/v1/slots/release', { headers: h1, body: { lease_token: l1.json.lease.lease_token } });
   await reqJson(env, 'POST', '/api/v1/slots/release', { headers: h2, body: { lease_token: l2.json.lease.lease_token } });
 });
+
+test('R2.1 API key reveal, rotate (creates new & revokes old), legacy fallback, revoke, and delete', async () => {
+  const schemaSql = fs.readFileSync(path.join(WORKER_DIR, 'schema.sql'), 'utf8');
+  const env = makeEnv(schemaSql);
+
+  const login = await reqJson(env, 'POST', '/api/admin/login', { body: { password: env.ADMIN_PASSWORD } });
+  const adminHdr = { Authorization: `Bearer ${login.json.token}` };
+
+  // Create key -> has_secret=true & reveal returns exact raw_key
+  const created = await reqJson(env, 'POST', '/api/admin/api-keys', {
+    headers: adminHdr,
+    body: { label: 'SaltyEditor' },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.json.api_key.has_secret, true);
+  const oldId = created.json.api_key.id;
+  const oldRaw = created.json.api_key.raw_key;
+
+  const list1 = await reqJson(env, 'GET', '/api/admin/api-keys', { headers: adminHdr });
+  assert.equal(list1.json.api_keys[0].has_secret, true);
+  assert.equal(list1.json.api_keys[0].raw_key, undefined);
+  assert.equal(list1.json.api_keys[0].key_enc, undefined);
+
+  const rev1 = await reqJson(env, 'POST', `/api/admin/api-keys/${oldId}/reveal`, { headers: adminHdr });
+  assert.equal(rev1.status, 200);
+  assert.equal(rev1.json.raw_key, oldRaw);
+
+  // Unauthenticated reveal must fail
+  const unauthRev = await reqJson(env, 'POST', `/api/admin/api-keys/${oldId}/reveal`);
+  assert.equal(unauthRev.status, 401);
+
+  // Rotate creates a brand-new active key with same label & channel and revokes old key
+  const rot = await reqJson(env, 'POST', `/api/admin/api-keys/${oldId}/rotate`, { headers: adminHdr });
+  assert.equal(rot.status, 201);
+  assert.equal(rot.json.rotated_from_id, oldId);
+  const newId = rot.json.api_key.id;
+  const newRaw = rot.json.api_key.raw_key;
+  assert.notEqual(newId, oldId);
+  assert.notEqual(newRaw, oldRaw);
+  assert.equal(rot.json.api_key.label, 'SaltyEditor');
+  assert.deepEqual(rot.json.api_key.allowed_spaces, ['saltyeditor']);
+
+  // Old key no longer authenticates; new key does
+  const oldWho = await reqJson(env, 'GET', '/api/v1/whoami', { headers: { Authorization: `Bearer ${oldRaw}` } });
+  assert.equal(oldWho.status, 401);
+  const newWho = await reqJson(env, 'GET', '/api/v1/whoami', { headers: { Authorization: `Bearer ${newRaw}` } });
+  assert.equal(newWho.status, 200);
+  assert.equal(newWho.json.api_key.default_space, 'saltyeditor');
+
+  // Legacy key with key_enc = NULL returns 404 KEY_SECRET_UNAVAILABLE on reveal, yet can still be rotated
+  await env.DB.prepare('UPDATE api_keys SET key_enc = NULL WHERE id = ?').bind(oldId).run();
+  const legRev = await reqJson(env, 'POST', `/api/admin/api-keys/${oldId}/reveal`, { headers: adminHdr });
+  assert.equal(legRev.status, 404);
+  assert.equal(legRev.json.error.code, 'KEY_SECRET_UNAVAILABLE');
+
+  // Explicit revoke endpoint sets revoked_at
+  const revokeRes = await reqJson(env, 'POST', `/api/admin/api-keys/${newId}/revoke`, { headers: adminHdr });
+  assert.equal(revokeRes.status, 200);
+  assert.ok(revokeRes.json.revoked_at);
+
+  // DELETE permanently removes key row
+  const delRes = await reqJson(env, 'DELETE', `/api/admin/api-keys/${oldId}`, { headers: adminHdr });
+  assert.equal(delRes.status, 200);
+  assert.equal(delRes.json.deleted, true);
+
+  const list2 = await reqJson(env, 'GET', '/api/admin/api-keys', { headers: adminHdr });
+  assert.deepEqual(list2.json.api_keys.map((k) => k.id), [newId]);
+});
